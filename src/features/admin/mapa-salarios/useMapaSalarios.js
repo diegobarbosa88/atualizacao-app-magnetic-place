@@ -261,6 +261,7 @@ export function useMapaSalarios(mes, ano) {
         Math.round(new Date(anoNum, mesNum, 0).getDate() * valorDiarioLegal('internacional', funcaoW) * 100) / 100;
 
       let fonte, receber, mapa, ajudasCusto, totalRecibo, segSocial, irs, liquido, divergencia;
+      let ajusteManual = 0;
 
       if (temLogs) {
         // Comportamento atual, sem alterações.
@@ -277,7 +278,7 @@ export function useMapaSalarios(mes, ano) {
           : null;
         // Ajuste Manual (worker+mês, ver RecibosCalculadora.jsx secção 4 "Bruto Alvo") — soma/abate
         // direto a Abonos/Líquido, sem tocar em IRS/SS/ajudas de custo (mesma regra do recibo real).
-        const ajusteManual = Number(obs?.ajuste_manual_valor) || 0;
+        ajusteManual = Number(obs?.ajuste_manual_valor) || 0;
 
         fonte = 'log';
         receber = rc.totalAbonos + ajusteManual;
@@ -372,6 +373,7 @@ export function useMapaSalarios(mes, ano) {
 
         // Resultado
         liquido,
+        ajusteManual,
 
         // Estado
         isCompleto:  fonte === 'log' ? (resumoObs.find(o => o.worker_id === w.id)?.completo ?? false) : false,
@@ -451,6 +453,7 @@ export function useMapaSalarios(mes, ano) {
         fct: 0, penhora: 0, acDesconto: 0, retencaoFinal: 0,
 
         liquido: Number(rv.liquido_extraido) || 0,
+        ajusteManual: 0,
 
         isCompleto: false,
         divergencia: null,
