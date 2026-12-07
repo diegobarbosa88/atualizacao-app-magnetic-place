@@ -76,7 +76,14 @@ export default function SalarioEmployeeCard({
                 {/* Linha 2: valores financeiros + botão justificar */}
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-4 text-xs text-[var(--ink-soft)]">
-                    <span>Recibo: <strong className="text-[var(--ink)]">{fmtEur(m.expected_amount)}</strong></span>
+                    <span>
+                      Recibo: <strong className="text-[var(--ink)]">{fmtEur(m.expected_amount)}</strong>
+                      {!!m.ajuste_manual && (
+                        <span className="text-[var(--slate-dim)]" title="Ajuste Manual incluído (ver Calculadora de Recibos)">
+                          {' '}({m.ajuste_manual > 0 ? '+' : ''}{fmtEur(m.ajuste_manual)} ajuste)
+                        </span>
+                      )}
+                    </span>
                     <span>Pago: <strong className="text-[var(--ink)]">{fmtEur(m.total_paid)}</strong></span>
                   </div>
                   {!isMatch && !isJustified && (

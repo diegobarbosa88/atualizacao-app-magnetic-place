@@ -193,9 +193,23 @@ export default function SalariosTab({ month }) {
       .not('estado', 'in', '("erro","invalido")')
       .order('created_at', { ascending: false });
 
+    // Ajuste Manual (worker_id → mes → valor), ver RecibosCalculadora.jsx secção 4 "Bruto Alvo" —
+    // soma-se ao expected_amount para o saldo pendente não ficar desatualizado enquanto o recibo
+    // ainda não foi regenerado/reprocessado com o ajuste mais recente.
+    const { data: resumoObsAno } = await supabase
+      .from('resumo_observacoes')
+      .select('worker_id, mes, ajuste_manual_valor')
+      .like('mes', `${year}-%`);
+    const ajustesManuais = {};
+    (resumoObsAno || []).forEach(o => {
+      if (o.ajuste_manual_valor == null || parseFloat(o.ajuste_manual_valor) === 0) return;
+      if (!ajustesManuais[o.worker_id]) ajustesManuais[o.worker_id] = {};
+      ajustesManuais[o.worker_id][o.mes] = parseFloat(o.ajuste_manual_valor) || 0;
+    });
+
     const aliases = aliasesOverride ?? salarioAliases;
     const tol = tolOverride !== undefined ? tolOverride : tolerancia;
-    const res = runReconciliacaoSalarial({ recibos: recibos || [], transacoes: txs, ano: year, aliases, tolerancia: tol, paymentsMap, sepaExports: sepaExportsAtivos, batchLinks: batchLinks || [] });
+    const res = runReconciliacaoSalarial({ recibos: recibos || [], transacoes: txs, ano: year, aliases, tolerancia: tol, paymentsMap, sepaExports: sepaExportsAtivos, batchLinks: batchLinks || [], ajustesManuais });
     setSalarioResultado(res);
     setLoadingSalarios(false);
   }, [supabase, year, salarioAliases, tolerancia]);
