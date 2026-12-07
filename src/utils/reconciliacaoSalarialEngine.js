@@ -72,7 +72,12 @@ function encontrarLoteCandidato(tx, sepaExports) {
 // paymentsMap: optional { [workerKey]: { [mes]: [{ amount, data, type }, ...] } } — pre-populated from movimentacao_recibo_links
 // sepaExports: optional [{ id, created_at, mes_referencia, tipo, valor_total, items: [{worker_id, worker_name, valor, receipt_validation_id}] }]
 // batchLinks: optional [{ tx_key, worker_id, mes, amount, tx_data, sepa_export_id }] — já confirmados, de sepa_batch_links
-export function runReconciliacaoSalarial({ recibos, transacoes, ano, aliases = [], tolerancia = 0.01, paymentsMap = null, sepaExports = [], batchLinks = [] }) {
+// ajustesManuais: optional { [worker_id]: { [mes]: valor } } — Ajuste Manual (RecibosCalculadora.jsx
+// secção 4 "Bruto Alvo"), gravado em resumo_observacoes.ajuste_manual_valor. Soma-se a expected_amount
+// (vindo de receipt_validations.liquido_extraido) para o caso de o ajuste ter sido gravado/alterado
+// depois do último recibo processado — sem isto, o saldo pendente ficaria desatualizado até o
+// recibo ser regenerado e reprocessado.
+export function runReconciliacaoSalarial({ recibos, transacoes, ano, aliases = [], tolerancia = 0.01, paymentsMap = null, sepaExports = [], batchLinks = [], ajustesManuais = {} }) {
   const txDebito = transacoes.filter(t => t.tipo === 'debito' && t.valor > 0);
 
   // Build worker map from receipts
@@ -203,11 +208,14 @@ export function runReconciliacaoSalarial({ recibos, transacoes, ano, aliases = [
       months: w.months
         .sort((a, b) => a.month.localeCompare(b.month))
         .map(m => {
+          const ajusteManual = Number(ajustesManuais[w.employee_id]?.[m.month]) || 0;
+          const expectedEfetivo = Math.round((m.expected_amount + ajusteManual) * 100) / 100;
           const total_paid = Math.round(m.transfers.reduce((s, t) => s + t.amount, 0) * 100) / 100;
-          const balance = Math.round((m.expected_amount - total_paid) * 100) / 100;
+          const balance = Math.round((expectedEfetivo - total_paid) * 100) / 100;
           return {
             month: m.month,
-            expected_amount: m.expected_amount,
+            expected_amount: expectedEfetivo,
+            ajuste_manual: ajusteManual,
             receipt_validation_id: m.receipt_validation_id,
             total_paid,
             balance,

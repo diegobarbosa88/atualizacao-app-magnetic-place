@@ -173,6 +173,11 @@ export default function MapaFolhaObra({ rows, totals }) {
                   {row.categoriaLinha === 'orfao' && (
                     <span title="Sem registo de trabalhador correspondente na app" style={{ marginLeft: 6, fontSize: 8, fontWeight: 700, textTransform: 'uppercase', color: '#9F1239', background: '#FCE4E9', borderRadius: 4, padding: '1px 5px' }}>Órfão</span>
                   )}
+                  {!!row.ajusteManual && (
+                    <span title="Ajuste Manual incluído neste mês (ver Calculadora de Recibos)" style={{ marginLeft: 6, fontSize: 8, fontWeight: 700, textTransform: 'uppercase', fontFamily: MONO, color: row.ajusteManual > 0 ? '#166534' : '#991b1b', background: row.ajusteManual > 0 ? '#dcfce7' : '#fee2e2', borderRadius: 4, padding: '1px 5px' }}>
+                      {row.ajusteManual > 0 ? '+' : ''}{n2(row.ajusteManual)}€
+                    </span>
+                  )}
                 </td>
                 <td style={CELL}>{n2(row.receber)}</td>
                 <td style={CELL_ZERO}>{n2(row.acrescimos)}</td>
