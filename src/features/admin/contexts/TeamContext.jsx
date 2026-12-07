@@ -109,9 +109,13 @@ export const TeamProvider = ({ children }) => {
             // para atualizar, por isso a correção de data ficava sem efeito
             // nenhum (silenciosamente). Cria o primeiro registo do histórico
             // com o valor actual, datado com a data escolhida.
+            // valor_anterior = valor_novo (não null): getRateAtDate usa
+            // valor_anterior como taxa de qualquer registo ANTERIOR a esta
+            // data — null vira 0€/hora e zera horas reais no cálculo do
+            // bruto (bug real, corrigido 2026-12-07).
             await saveToDb('worker_valorhora_history', crypto.randomUUID(), {
               worker_id: workerForm.id,
-              valor_anterior: null,
+              valor_anterior: existingWorker.valorHora,
               valor_novo: existingWorker.valorHora,
               data_alteracao: new Date(workerForm.dataAlteracao).toISOString()
             });
