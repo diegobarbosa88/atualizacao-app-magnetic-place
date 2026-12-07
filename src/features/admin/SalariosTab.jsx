@@ -65,6 +65,13 @@ export default function SalariosTab({ month }) {
   const [tolerancia, setTolerancia] = useState(savedTol);
   const [tolInput, setTolInput] = useState(String(savedTol));
 
+  // Se o Ajuste Manual (RecibosCalculadora.jsx secção 4 "Bruto Alvo") entra no saldo esperado desta
+  // sub-aba — opcional porque às vezes é útil ver o valor "puro" do recibo já processado, sem um
+  // ajuste ainda por confirmar/regenerar no recibo real.
+  const [incluirAjusteManual, setIncluirAjusteManual] = useState(
+    () => localStorage.getItem('salarios_incluir_ajuste_manual') !== 'false'
+  );
+
   const [showExportMenu, setShowExportMenu] = useState(false);
   const exportRef = useRef(null);
   const [importarIBANsModal, setImportarIBANsModal] = useState(false);
@@ -117,7 +124,7 @@ export default function SalariosTab({ month }) {
     return () => document.removeEventListener('mousedown', handleClick);
   }, []);
 
-  const analisarSalarios = useCallback(async (aliasesOverride, tolOverride) => {
+  const analisarSalarios = useCallback(async (aliasesOverride, tolOverride, incluirAjusteOverride) => {
     if (!supabase) return;
     setLoadingSalarios(true);
     setSalarioResultado(null);
@@ -209,10 +216,11 @@ export default function SalariosTab({ month }) {
 
     const aliases = aliasesOverride ?? salarioAliases;
     const tol = tolOverride !== undefined ? tolOverride : tolerancia;
-    const res = runReconciliacaoSalarial({ recibos: recibos || [], transacoes: txs, ano: year, aliases, tolerancia: tol, paymentsMap, sepaExports: sepaExportsAtivos, batchLinks: batchLinks || [], ajustesManuais });
+    const incluirAjuste = incluirAjusteOverride !== undefined ? incluirAjusteOverride : incluirAjusteManual;
+    const res = runReconciliacaoSalarial({ recibos: recibos || [], transacoes: txs, ano: year, aliases, tolerancia: tol, paymentsMap, sepaExports: sepaExportsAtivos, batchLinks: batchLinks || [], ajustesManuais: incluirAjuste ? ajustesManuais : {} });
     setSalarioResultado(res);
     setLoadingSalarios(false);
-  }, [supabase, year, salarioAliases, tolerancia]);
+  }, [supabase, year, salarioAliases, tolerancia, incluirAjusteManual]);
 
   // Grava a associação do lote SEPA à transação bancária — uma linha por
   // trabalhador em sepa_batch_links (não movimentacao_recibo_links, ver
@@ -614,6 +622,24 @@ export default function SalariosTab({ month }) {
                 />
               </div>
             </div>
+
+            <label
+              className={`flex items-center gap-1.5 self-start sm:self-end flex-shrink-0 cursor-pointer ${SCALE.text.statLabel} text-[var(--slate-dim)]`}
+              title="Soma o Ajuste Manual gravado na Calculadora de Recibos ao saldo esperado deste mês"
+            >
+              <input
+                type="checkbox"
+                checked={incluirAjusteManual}
+                onChange={e => {
+                  const v = e.target.checked;
+                  setIncluirAjusteManual(v);
+                  localStorage.setItem('salarios_incluir_ajuste_manual', String(v));
+                  analisarSalarios(undefined, undefined, v);
+                }}
+                className="rounded border-[var(--border)]"
+              />
+              Incluir Ajuste Manual
+            </label>
 
             <div className="flex flex-col gap-2 flex-shrink-0">
               {/* Exportar CSV / PDF */}
