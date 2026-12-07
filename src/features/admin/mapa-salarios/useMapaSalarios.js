@@ -176,7 +176,7 @@ export function useMapaSalarios(mes, ano) {
     Promise.all([
       supabase
         .from('resumo_observacoes')
-        .select('worker_id, completo, ajuste_bruto')
+        .select('worker_id, completo, ajuste_bruto, ajuste_manual_valor')
         .eq('mes', mesStr),
       supabase.from('worker_valorhora_history').select('*'),
       supabase
@@ -275,15 +275,18 @@ export function useMapaSalarios(mes, ano) {
         const rawDiv = ajusteBruto != null
           ? Math.round((rc.totalAbonos - ajusteBruto) * 100) / 100
           : null;
+        // Ajuste Manual (worker+mês, ver RecibosCalculadora.jsx secção 4 "Bruto Alvo") — soma/abate
+        // direto a Abonos/Líquido, sem tocar em IRS/SS/ajudas de custo (mesma regra do recibo real).
+        const ajusteManual = Number(obs?.ajuste_manual_valor) || 0;
 
         fonte = 'log';
-        receber = rc.totalAbonos;
+        receber = rc.totalAbonos + ajusteManual;
         mapa = rc.somaOutrosAbonos;
         ajudasCusto = ajudas;
-        totalRecibo = rc.somaOutrosAbonos + ajudas;
+        totalRecibo = rc.somaOutrosAbonos + ajudas + ajusteManual;
         segSocial = rc.ssTrabalhador;
         irs = rc.irsTotal;
-        liquido = rc.liquido;
+        liquido = rc.liquido + ajusteManual;
         divergencia = rawDiv != null && Math.abs(rawDiv) > 0.02 ? rawDiv : null;
       } else {
         // Sem logs suficientes — tenta preencher com o recibo já processado

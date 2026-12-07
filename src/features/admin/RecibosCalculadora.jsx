@@ -64,6 +64,8 @@ const INPUT_DEFAULT = {
   tabelaKey: 'tabelaI',
   nDependentes: '0',
   brutoAlvo: '',
+  ajusteManualValor: '0',
+  ajusteManualMotivo: '',
   territorio: 'internacional',
   funcao: 'geral',
   vdl: String(LIMITES.ajudaInternacionalGeral),
@@ -431,7 +433,12 @@ export default function RecibosCalculadora() {
     if (!selectedWorkerId || !workers?.length) return;
     const custo = calcularCustoMesRef.current(selectedWorkerId, inputs.mes, inputs.ano);
     setBrutoAlvoEditado(false);
-    setInputs(prev => ({ ...prev, brutoAlvo: custo > 0 ? custo.toFixed(2) : prev.brutoAlvo }));
+    setInputs(prev => ({
+      ...prev,
+      brutoAlvo: custo > 0 ? custo.toFixed(2) : prev.brutoAlvo,
+      ajusteManualValor: '0',
+      ajusteManualMotivo: '',
+    }));
   // workers?.length garante que o effect re-corre quando os workers carregam (necessário com sessão restaurada)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedWorkerId, inputs.mes, inputs.ano, workers?.length]);
@@ -652,7 +659,7 @@ export default function RecibosCalculadora() {
     const mesStr = `${inputs.ano}-${String(n(inputs.mes)).padStart(2, '0')}`;
     supabase
       .from('resumo_observacoes')
-      .select('completo, ajuste_bruto')
+      .select('completo, ajuste_bruto, ajuste_manual_valor, ajuste_manual_motivo')
       .eq('worker_id', selectedWorkerId)
       .eq('mes', mesStr)
       .maybeSingle()
@@ -661,6 +668,13 @@ export default function RecibosCalculadora() {
         if (data?.ajuste_bruto != null) {
           setInputs(prev => ({ ...prev, brutoAlvo: String(data.ajuste_bruto) }));
           setBrutoAlvoEditado(true);
+        }
+        if (data?.ajuste_manual_valor != null) {
+          setInputs(prev => ({
+            ...prev,
+            ajusteManualValor: String(data.ajuste_manual_valor),
+            ajusteManualMotivo: data.ajuste_manual_motivo || '',
+          }));
         }
       });
   }, [selectedWorkerId, inputs.mes, inputs.ano, supabase]);
@@ -722,9 +736,14 @@ export default function RecibosCalculadora() {
   // A082 para o recibo: sempre o líquido do mapa ao vivo (nunca snapshot, nunca com complemento)
   const ajudasDisplay   = mapaLiqLive ?? r?.ajudaCustoNecessaria ?? 0;
   const _diffAjudas     = r ? ajudasDisplay - r.ajudaCustoNecessaria : 0;
+  // Ajuste Manual: soma/abate directamente ao total final (abonos/líquido/custo empresa),
+  // sem passar por IRS/SS nem pelo mapa de ajudas de custo (A082) — ver RecibosCalculadora.jsx
+  // secção 4 "Bruto Alvo & Deslocação Internacional" para o input correspondente.
+  const ajusteManualDisplay = n(inputs.ajusteManualValor);
+
   // totalAbonosDisplay e totalDescontosDisplay computados abaixo, após descontoD001 estar disponível
-  const liquidoDisplay  = r ? r.liquido      + _diffAjudas : 0;
-  const custoEmpDisplay = r ? r.custoEmpresa + _diffAjudas : 0;
+  const liquidoDisplay  = r ? r.liquido      + _diffAjudas + ajusteManualDisplay : 0;
+  const custoEmpDisplay = r ? r.custoEmpresa + _diffAjudas + ajusteManualDisplay : 0;
 
   // Linhas do Resumo Mensal (mesma lógica do Excel)
   const resumoRows = useMemo(() => {
@@ -859,7 +878,7 @@ export default function RecibosCalculadora() {
   //   Líquido         = brutoAlvo − IRS − SS  (D001 cancela-se automaticamente entre as duas colunas)
   const descontoD001          = descontoDiasParcial?.valor ?? 0;
   const ajudasDisplayRecibo   = ajudasDisplay;   // sem ajuste de D001 — nova fórmula corrigida
-  const totalAbonosDisplay    = r ? r.totalAbonos    + _diffAjudas + descontoD001 : 0;
+  const totalAbonosDisplay    = r ? r.totalAbonos    + _diffAjudas + descontoD001 + ajusteManualDisplay : 0;
   const totalDescontosDisplay = r ? r.totalDescontos + descontoD001               : 0;
 
   function addRow(data) {
@@ -1076,6 +1095,11 @@ export default function RecibosCalculadora() {
     if (r.subsNatal > 0)         linhas.push(['A021', inputs.subsidiosMetodo === 'valor' ? 'Subsídio de Natal (Valor)' : 'Subsídio de Natal (100% c/duodécimos)', '', '', eur(r.subsNatal), '']);
     if (ajudasDisplayRecibo > 0) linhas.push(['A082', 'Ajudas de Custo Internacional (NÃO TRIBUTADO)', '', '', eur(ajudasDisplayRecibo), '']);
     if (descontoDiasParcial)     linhas.push(['D001', descontoDiasParcial.label, `${descontoDiasParcial.horasNaoTrab}h`, '', '', eur(descontoDiasParcial.valor)]);
+    if (n(inputs.ajusteManualValor) !== 0) {
+      const avPdf = n(inputs.ajusteManualValor);
+      const descAjusteManual = `Ajuste Manual (NÃO TRIBUTADO)${inputs.ajusteManualMotivo ? ` — ${inputs.ajusteManualMotivo}` : ''}`;
+      linhas.push(['', descAjusteManual, '', '', avPdf > 0 ? eur(avPdf) : '', avPdf < 0 ? eur(Math.abs(avPdf)) : '']);
+    }
     linhas.push(['T001', `IRS (Incidência ${eur(r.incidenciaSS)} ; Taxa IRS ${((r.irsVencResult?.taxaMarginal ?? r.taxaRegular) * 100).toFixed(1)}% ; Parcela a abater ${eur(r.irsVencResult?.parcelaAbater ?? 0)})`, '', '', '', eur(r.irsTotal)]);
     linhas.push(['T003', 'Segurança Social — Trabalhador (11%)', '', '', '', eur(r.ssTrabalhador)]);
     if (r.irsVencResult) {
@@ -1123,6 +1147,11 @@ export default function RecibosCalculadora() {
     if (ajudasDisplayRecibo > 0) linhas.push(['A082', 'Ajudas de Custo Internacional (NÃO TRIBUTADO)', '', '', ajudasDisplayRecibo.toFixed(2), '']);
     // D001 — linha informativa; não entra em Total Descontos do rodapé
     if (descontoDiasParcial) linhas.push(['D001', descontoDiasParcial.label, `${descontoDiasParcial.horasNaoTrab}h`, '', '', descontoDiasParcial.valor.toFixed(2)]);
+    if (n(inputs.ajusteManualValor) !== 0) {
+      const avXls = n(inputs.ajusteManualValor);
+      const descAjusteManualXls = `Ajuste Manual (NÃO TRIBUTADO)${inputs.ajusteManualMotivo ? ` — ${inputs.ajusteManualMotivo}` : ''}`;
+      linhas.push(['', descAjusteManualXls, '', '', avXls > 0 ? avXls.toFixed(2) : '', avXls < 0 ? Math.abs(avXls).toFixed(2) : '']);
+    }
     linhas.push(['T001', `IRS (Incidência ${r.incidenciaSS.toFixed(2)} ; Taxa IRS ${((r.irsVencResult?.taxaMarginal ?? r.taxaRegular) * 100).toFixed(1)}% ; Parcela a abater ${(r.irsVencResult?.parcelaAbater ?? 0).toFixed(2)})`, '', '', '', r.irsTotal.toFixed(2)]);
     linhas.push(['T003', 'Segurança Social — Trabalhador (11%)', '', '', '', r.ssTrabalhador.toFixed(2)]);
     linhas.push(['', 'TOTAL', '', '', totalAbonosDisplay.toFixed(2), totalDescontosDisplay.toFixed(2)]);
@@ -1248,7 +1277,7 @@ export default function RecibosCalculadora() {
       return;
     }
 
-    const { rateHistory, absenceData } = await _fetchBatchData(mesStr);
+    const { rateHistory, absenceData, ajustesManuais } = await _fetchBatchData(mesStr);
     const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
     let isFirstPage = true;
 
@@ -1298,6 +1327,12 @@ export default function RecibosCalculadora() {
           : 'Desconto dias por início e cessação de contrato';
         linhas.push(['D001', bLabel, `${bHorasNaoTrab}h`, '', '', eur(bDescontoExtra)]);
       }
+      const bAjusteManual = ajustesManuais[w.id]?.valor || 0;
+      if (bAjusteManual !== 0) {
+        const bAjMotivo = ajustesManuais[w.id]?.motivo;
+        linhas.push(['', `Ajuste Manual (NÃO TRIBUTADO)${bAjMotivo ? ` — ${bAjMotivo}` : ''}`, '', '',
+          bAjusteManual > 0 ? eur(bAjusteManual) : '', bAjusteManual < 0 ? eur(Math.abs(bAjusteManual)) : '']);
+      }
       linhas.push(['T001', `IRS (Incidência ${eur(rc.incidenciaSS)} ; Taxa IRS ${((rc.irsVencResult?.taxaMarginal ?? rc.taxaRegular) * 100).toFixed(1)}% ; Parcela a abater ${eur(rc.irsVencResult?.parcelaAbater ?? 0)})`, '', '', '', eur(rc.irsTotal)]);
       linhas.push(['T003', 'Segurança Social — Trabalhador (11%)', '', '', '', eur(rc.ssTrabalhador)]);
       // Linhas informativas de taxa efectiva por componente IRS
@@ -1316,9 +1351,9 @@ export default function RecibosCalculadora() {
         nome: w.name, nif: w.nif, nis: w.nis, profissao: w.profissao,
         vencBase: wVencOrig.toFixed(2),
         linhas,
-        totalAbonos:    rc.totalAbonos + mapaAjudasDiff + bDescontoExtra,
+        totalAbonos:    rc.totalAbonos + mapaAjudasDiff + bDescontoExtra + bAjusteManual,
         totalDescontos: rc.totalDescontos + bDescontoExtra,
-        liquido:        rc.liquido + mapaAjudasDiff,
+        liquido:        rc.liquido + mapaAjudasDiff + bAjusteManual,
         logo:           logoRef.current,
       });
     });
@@ -1342,7 +1377,7 @@ export default function RecibosCalculadora() {
       return;
     }
 
-    const { rateHistory, absenceData } = await _fetchBatchData(mesStr);
+    const { rateHistory, absenceData, ajustesManuais } = await _fetchBatchData(mesStr);
 
     const blocos = trabalhadores.map(w => {
       const workerHistory   = rateHistory.filter(h => h.worker_id === w.id);
@@ -1386,11 +1421,17 @@ export default function RecibosCalculadora() {
           : 'Desconto dias por início e cessação de contrato';
         linhas.push(['D001', xlsBLabel, `${xlsBHorasNaoTrab}h`, '', '', xlsBDescontoExtra.toFixed(2)]);
       }
+      const xlsBAjusteManual = ajustesManuais[w.id]?.valor || 0;
+      if (xlsBAjusteManual !== 0) {
+        const xlsBAjMotivo = ajustesManuais[w.id]?.motivo;
+        linhas.push(['', `Ajuste Manual (NÃO TRIBUTADO)${xlsBAjMotivo ? ` — ${xlsBAjMotivo}` : ''}`, '', '',
+          xlsBAjusteManual > 0 ? xlsBAjusteManual.toFixed(2) : '', xlsBAjusteManual < 0 ? Math.abs(xlsBAjusteManual).toFixed(2) : '']);
+      }
       linhas.push(['T001', `IRS (Incidência ${rc.incidenciaSS.toFixed(2)} ; Taxa IRS ${((rc.irsVencResult?.taxaMarginal ?? rc.taxaRegular) * 100).toFixed(1)}% ; Parcela a abater ${(rc.irsVencResult?.parcelaAbater ?? 0).toFixed(2)})`, '', '', '', rc.irsTotal.toFixed(2)]);
       linhas.push(['T003', 'Segurança Social — Trabalhador (11%)', '', '', '', rc.ssTrabalhador.toFixed(2)]);
-      linhas.push(['', 'TOTAL', '', '', (rc.totalAbonos + mapaAjudasDiff + xlsBDescontoExtra).toFixed(2), (rc.totalDescontos + xlsBDescontoExtra).toFixed(2)]);
-      linhas.push(['', 'Líquido a Receber', '', '', (rc.liquido + mapaAjudasDiff).toFixed(2), '']);
-      linhas.push(['', 'Custo Empresa (c/ TSU 23,75%)', '', '', (rc.custoEmpresa + mapaAjudasDiff).toFixed(2), '']);
+      linhas.push(['', 'TOTAL', '', '', (rc.totalAbonos + mapaAjudasDiff + xlsBDescontoExtra + xlsBAjusteManual).toFixed(2), (rc.totalDescontos + xlsBDescontoExtra).toFixed(2)]);
+      linhas.push(['', 'Líquido a Receber', '', '', (rc.liquido + mapaAjudasDiff + xlsBAjusteManual).toFixed(2), '']);
+      linhas.push(['', 'Custo Empresa (c/ TSU 23,75%)', '', '', (rc.custoEmpresa + mapaAjudasDiff + xlsBAjusteManual).toFixed(2), '']);
 
       const rows = linhas.map((row, i) => {
         const isHdr = i === 0;
@@ -1590,15 +1631,26 @@ export default function RecibosCalculadora() {
 
   // Helpers partilhados pelas duas funções batch abaixo
   async function _fetchBatchData(mesStr) {
-    const [rateRes, contabRes, absenceRes] = await Promise.all([
+    const [rateRes, contabRes, absenceRes, ajustesRes] = await Promise.all([
       supabase.from('worker_valorhora_history').select('*'),
       supabase.from('contabilidade_mensal').select('*').eq('mes', mesStr),
       supabase.from('absence_requests').select('worker_id, dates').eq('status', 'approved'),
+      supabase.from('resumo_observacoes').select('worker_id, ajuste_manual_valor, ajuste_manual_motivo').eq('mes', mesStr),
     ]);
+    // Mapa worker_id → { valor, motivo } do Ajuste Manual gravado para este mês (ver secção 4 do
+    // formulário individual) — usado pelos exports em lote para não ficarem inconsistentes com o
+    // recibo de um único trabalhador.
+    const ajustesManuais = {};
+    (ajustesRes.data || []).forEach(r => {
+      if (r.ajuste_manual_valor != null && parseFloat(r.ajuste_manual_valor) !== 0) {
+        ajustesManuais[r.worker_id] = { valor: parseFloat(r.ajuste_manual_valor) || 0, motivo: r.ajuste_manual_motivo || '' };
+      }
+    });
     return {
       rateHistory:  rateRes.data    || [],
       contabRows:   contabRes.data  || [],
       absenceData:  absenceRes.data || [],
+      ajustesManuais,
     };
   }
 
@@ -2254,10 +2306,12 @@ ${hdrRow}${bodyRows}${totRow}
       supabase.from('workers').update(workerPatch).eq('id', selectedWorkerId),
       supabase.from('resumo_observacoes').upsert(
         {
-          worker_id:    selectedWorkerId,
-          mes:          mesStr,
-          completo:     isValidado,
-          ajuste_bruto: brutoAlvoEditado ? n(inputs.brutoAlvo) : null,
+          worker_id:           selectedWorkerId,
+          mes:                 mesStr,
+          completo:            isValidado,
+          ajuste_bruto:        brutoAlvoEditado ? n(inputs.brutoAlvo) : null,
+          ajuste_manual_valor: n(inputs.ajusteManualValor) || null,
+          ajuste_manual_motivo: inputs.ajusteManualMotivo || null,
         },
         { onConflict: 'worker_id,mes' }
       ),
@@ -2275,10 +2329,12 @@ ${hdrRow}${bodyRows}${totRow}
     const novoValor = !isValidado;
     await supabase.from('resumo_observacoes').upsert(
       {
-        worker_id:    selectedWorkerId,
-        mes:          mesStr2,
-        completo:     novoValor,
-        ajuste_bruto: brutoAlvoEditado ? n(inputs.brutoAlvo) : null,
+        worker_id:           selectedWorkerId,
+        mes:                 mesStr2,
+        completo:            novoValor,
+        ajuste_bruto:        brutoAlvoEditado ? n(inputs.brutoAlvo) : null,
+        ajuste_manual_valor: n(inputs.ajusteManualValor) || null,
+        ajuste_manual_motivo: inputs.ajusteManualMotivo || null,
       },
       { onConflict: 'worker_id,mes' }
     );
@@ -2817,6 +2873,24 @@ ${hdrRow}${bodyRows}${totRow}
                 </LabelInput>
                 <LabelInput label="Valor diário legal (€)" badge="auto">
                   <TextInput type="number" step="0.01" value={inputs.vdl} onChange={e => set('vdl', e.target.value)} />
+                </LabelInput>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4 mb-4">
+                <LabelInput
+                  label="Ajuste Manual (€, +/-, sem IRS/SS)"
+                  hint="Soma ou abate diretamente ao total final (Líquido/Custo Empresa). Não paga IRS/SS nem afeta o mapa de deslocações."
+                >
+                  <TextInput
+                    type="number" step="0.01" value={inputs.ajusteManualValor}
+                    onChange={e => set('ajusteManualValor', e.target.value)}
+                  />
+                </LabelInput>
+                <LabelInput label="Motivo do ajuste">
+                  <TextInput
+                    type="text" placeholder="ex: bónus produtividade, desconto EPI"
+                    value={inputs.ajusteManualMotivo}
+                    onChange={e => set('ajusteManualMotivo', e.target.value)}
+                  />
                 </LabelInput>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4 mb-4">
@@ -3367,6 +3441,9 @@ function ResumoMensalTable({ rows, mesLabel, mesStr, onBack, onNavMes }) {
   const [observacoes, setObservacoes] = useState(() => loadFromLS(LS_OBS, {}));
   const [completos, setCompletos] = useState({});
   const [ajustes,   setAjustes]   = useState({});
+  // Ajuste Manual (worker_id → { valor, motivo }) — independente de "ajustes"/ajuste_bruto acima,
+  // ver secção 4 "Bruto Alvo" do formulário individual. Soma/abate direto aos totais (não ao Bruto Alvo).
+  const [ajustesManuais, setAjustesManuais] = useState({});
   const [showColPicker, setShowColPicker] = useState(false);
   const [showWorkerPicker, setShowWorkerPicker] = useState(false);
   const [saveStatus, setSaveStatus] = useState(null); // null | 'saving' | 'ok' | 'error'
@@ -3443,14 +3520,17 @@ function ResumoMensalTable({ rows, mesLabel, mesStr, onBack, onNavMes }) {
   useEffect(() => {
     if (!supabase || !mesStr) return;
 
-    supabase.from('resumo_observacoes').select('worker_id, observacao, completo, ajuste_bruto').eq('mes', mesStr)
+    supabase.from('resumo_observacoes').select('worker_id, observacao, completo, ajuste_bruto, ajuste_manual_valor, ajuste_manual_motivo').eq('mes', mesStr)
       .then(({ data }) => {
         if (!data) return;
-        const obsMap = {}, compMap = {}, ajMap = {};
+        const obsMap = {}, compMap = {}, ajMap = {}, ajManMap = {};
         data.forEach(r => {
           obsMap[r.worker_id]  = r.observacao;
           compMap[r.worker_id] = !!r.completo;
           if (r.ajuste_bruto)  ajMap[r.worker_id] = parseFloat(r.ajuste_bruto) || 0;
+          if (r.ajuste_manual_valor != null && parseFloat(r.ajuste_manual_valor) !== 0) {
+            ajManMap[r.worker_id] = { valor: parseFloat(r.ajuste_manual_valor) || 0, motivo: r.ajuste_manual_motivo || '' };
+          }
         });
         setObservacoes(prev => {
           const merged = { ...prev, ...obsMap };
@@ -3459,6 +3539,7 @@ function ResumoMensalTable({ rows, mesLabel, mesStr, onBack, onNavMes }) {
         });
         setCompletos(prev => ({ ...prev, ...compMap }));
         setAjustes(prev => ({ ...prev, ...ajMap }));
+        setAjustesManuais(prev => ({ ...prev, ...ajManMap }));
       });
 
     const channel = supabase
@@ -3480,9 +3561,16 @@ function ResumoMensalTable({ rows, mesLabel, mesStr, onBack, onNavMes }) {
         if (eventType !== 'DELETE') {
           setCompletos(prev => ({ ...prev, [row.worker_id]: !!row.completo }));
           setAjustes(prev => ({ ...prev, [row.worker_id]: parseFloat(row.ajuste_bruto) || 0 }));
+          setAjustesManuais(prev => ({
+            ...prev,
+            [row.worker_id]: row.ajuste_manual_valor != null && parseFloat(row.ajuste_manual_valor) !== 0
+              ? { valor: parseFloat(row.ajuste_manual_valor) || 0, motivo: row.ajuste_manual_motivo || '' }
+              : undefined,
+          }));
         } else {
           setCompletos(prev => { const n = { ...prev }; delete n[row.worker_id]; return n; });
           setAjustes(prev =>   { const n = { ...prev }; delete n[row.worker_id]; return n; });
+          setAjustesManuais(prev => { const n = { ...prev }; delete n[row.worker_id]; return n; });
         }
       })
       .subscribe();
@@ -3490,14 +3578,17 @@ function ResumoMensalTable({ rows, mesLabel, mesStr, onBack, onNavMes }) {
     // Polling como fallback quando Realtime não dispara
     const syncData = () =>
       supabase.from('resumo_observacoes')
-        .select('worker_id, observacao, completo, ajuste_bruto').eq('mes', mesStr)
+        .select('worker_id, observacao, completo, ajuste_bruto, ajuste_manual_valor, ajuste_manual_motivo').eq('mes', mesStr)
         .then(({ data }) => {
           if (!data) return;
-          const obsMap = {}, compMap = {}, ajMap = {};
+          const obsMap = {}, compMap = {}, ajMap = {}, ajManMap = {};
           data.forEach(r => {
             obsMap[r.worker_id]  = r.observacao || '';
             compMap[r.worker_id] = !!r.completo;
             ajMap[r.worker_id]   = parseFloat(r.ajuste_bruto) || 0;
+            if (r.ajuste_manual_valor != null && parseFloat(r.ajuste_manual_valor) !== 0) {
+              ajManMap[r.worker_id] = { valor: parseFloat(r.ajuste_manual_valor) || 0, motivo: r.ajuste_manual_motivo || '' };
+            }
           });
           setObservacoes(prev => {
             const merged = { ...prev, ...obsMap };
@@ -3506,6 +3597,7 @@ function ResumoMensalTable({ rows, mesLabel, mesStr, onBack, onNavMes }) {
           });
           setCompletos(prev => ({ ...prev, ...compMap }));
           setAjustes(prev =>   ({ ...prev, ...ajMap }));
+          setAjustesManuais(ajManMap);
         });
     const poll = setInterval(syncData, 4000);
 
@@ -3640,6 +3732,12 @@ function ResumoMensalTable({ rows, mesLabel, mesStr, onBack, onNavMes }) {
   const displayRows = filteredRows.map(r => {
     const ajusteVal    = ajustes[r.workerId] || 0;
     const brutoEfetivo = r._brutoNum + ajusteVal;
+    // Ajuste Manual: soma/abate directo a Abonos/Líquido/Custo Empresa (não ao Bruto Alvo, não paga
+    // IRS/SS) — mesma regra aplicada no recibo individual e na geração em lote.
+    const ajusteManualVal = ajustesManuais[r.workerId]?.valor || 0;
+    const abonosEfetivo   = r._abonosNum  + ajusteManualVal;
+    const liquidoEfetivo  = r._liquidoNum + ajusteManualVal;
+    const custoEfetivo    = r._custoNum   + ajusteManualVal;
     return {
       ...r,
       observacao:  observacoes[r.workerId] || '',
@@ -3648,6 +3746,14 @@ function ResumoMensalTable({ rows, mesLabel, mesStr, onBack, onNavMes }) {
       _ajusteNum:  ajusteVal,
       brutoAlvo:   eur2pub(brutoEfetivo),
       _brutoNum:   brutoEfetivo,
+      ajusteManual:    ajusteManualVal,
+      _ajusteManualNum: ajusteManualVal,
+      totalAbonos: eur2pub(abonosEfetivo),
+      _abonosNum:  abonosEfetivo,
+      liquido:     eur2pub(liquidoEfetivo),
+      _liquidoNum: liquidoEfetivo,
+      custoEmpresa: eur2pub(custoEfetivo),
+      _custoNum:    custoEfetivo,
     };
   });
 
@@ -3688,6 +3794,8 @@ CREATE TABLE resumo_observacoes (
   observacao   TEXT        NOT NULL DEFAULT '',
   completo     BOOLEAN     NOT NULL DEFAULT FALSE,
   ajuste_bruto NUMERIC     DEFAULT 0,
+  ajuste_manual_valor  NUMERIC DEFAULT NULL,
+  ajuste_manual_motivo TEXT    DEFAULT NULL,
   updated_at   TIMESTAMPTZ DEFAULT NOW(),
   PRIMARY KEY (worker_id, mes)
 );
