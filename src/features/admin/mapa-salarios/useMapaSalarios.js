@@ -211,9 +211,15 @@ export function useMapaSalarios(mes, ano) {
     if (!workers.length) return { linhas: [], ambiguidades: [], nAtivos: 0 };
     const { resumoObs, rateHistory, absencias, receiptValidations } = extra;
 
+    // Mesmo escape hatch já usado em RecibosCalculadora.jsx (3 sítios): um
+    // trabalhador cessado fica w.status === 'inativo' de imediato e para
+    // sempre (TeamContext.jsx), independentemente do mês consultado — sem
+    // esta exceção, o próprio mês da cessação (onde ele ainda tem salário
+    // parcial real a processar, ver calcMesParcial abaixo) ficava sem
+    // nenhuma linha, e o fallback via receipt_validations só cobre quem já
+    // tem recibo processado, não quem está prestes a ser processado agora.
     const ativos = workers.filter(w =>
-      w.is_active !== false &&
-      w.status !== 'inativo' &&
+      (w.is_active !== false && w.status !== 'inativo' || w.dataFim?.startsWith(mesStr) || w.dataInicio?.startsWith(mesStr)) &&
       w.vencimento_base != null &&
       parseFloat(w.vencimento_base) > 0
     );
